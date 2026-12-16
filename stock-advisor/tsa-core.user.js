@@ -7,8 +7,8 @@
 // @grant        GM_xmlhttpRequest
 // @connect      api.torn.com
 // @license      MIT
-// @downloadURL  https://raw.githubusercontent.com/sameje/torn-scripts/main/stock-advisor/tsa-core.user.js
-// @updateURL    https://raw.githubusercontent.com/sameje/torn-scripts/main/stock-advisor/tsa-core.user.js
+// @downloadURL  https://raw.githubusercontent.com/sameje/Torn-scripts/main/stock-advisor/tsa-core.user.js
+// @updateURL    https://raw.githubusercontent.com/sameje/Torn-scripts/main/stock-advisor/tsa-core.user.js
 // ==/UserScript==
 
 // Only talks to api.torn.com. Never clicks or trades. Data and key stay in this browser.

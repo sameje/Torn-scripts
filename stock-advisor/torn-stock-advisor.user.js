@@ -7,8 +7,8 @@
 // @grant        none
 // @connect      api.torn.com
 // @license      MIT
-// @downloadURL  https://raw.githubusercontent.com/sameje/torn-scripts/main/stock-advisor/torn-stock-advisor.user.js
-// @updateURL    https://raw.githubusercontent.com/sameje/torn-scripts/main/stock-advisor/torn-stock-advisor.user.js
+// @downloadURL  https://raw.githubusercontent.com/sameje/Torn-scripts/main/stock-advisor/torn-stock-advisor.user.js
+// @updateURL    https://raw.githubusercontent.com/sameje/Torn-scripts/main/stock-advisor/torn-stock-advisor.user.js
 // ==/UserScript==
 
 /*
