@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Torn Stock Advisor
 // @namespace    torn-stock-advisor
-// @version      1.0.1
+// @version      1.1.0
 // @description  Stock buy and sell signals, charts and benefit ROI using the official Torn API only. Advisory, never trades.
 // @match        https://www.torn.com/page.php?sid=stocks*
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      api.torn.com
 // @license      MIT
 // @downloadURL  https://raw.githubusercontent.com/sameje/Torn-scripts/main/stock-advisor/torn-stock-advisor.user.js
@@ -27,8 +28,12 @@
  * Only one open Torn tab polls at a time.
  *
  * TORN PDA / SETUP
- * - Same setup as scripts known to work in Torn PDA: plain fetch() to api.torn.com, the page's
- *   localStorage for settings and history, a <style> tag for CSS, no GM_* functions.
+ * - Plain fetch() to api.torn.com, the page's localStorage for settings and price history
+ *   (never the key), a <style> tag for CSS.
+ * - API key: in Torn PDA the script uses the key saved in PDA (placeholder below, filled in by
+ *   PDA) and stores nothing. Elsewhere it is kept in the userscript manager's private storage
+ *   (GM_getValue/GM_setValue), which pages and other scripts cannot read. Only if neither exists
+ *   does it fall back to the page's localStorage. The key is never logged.
  * - Waits for Torn's stock list, then adds its panel at the top of the stock market section.
  * - Alerts show as an in-page banner on PDA instead of a blocking pop-up.
  */
@@ -71,7 +76,6 @@
   const BACKFILL_DELAY_MS = 1500; // ~40 calls/min, leaves room for polling and your other scripts
   const ON_STOCK_PAGE = /sid=stocks/i.test(location.href);
   const IS_PDA = typeof window.PDA_httpGet === 'function' || /com\.manuito\.tornpda/i.test(navigator.userAgent);
-  const pdaKey = ''; // key is entered once in the panel (no PDA key placeholder)
   const K = {
     key: 'tsa_api_key', tos: 'tsa_tos_ok',
     hist: 'tsa_history', cache: 'tsa_cache', lastPoll: 'tsa_last_poll', backfill: 'tsa_backfill',
@@ -123,7 +127,30 @@
   const apiState = () => Object.assign({ halted: null, pauseUntil: 0, denied: {} }, get(K.apiState, {}));
   const setApiState = (patch) => set(K.apiState, Object.assign(apiState(), patch));
   const endpointOf = (path) => path.split('?')[0].replace(/\/\d+\//, '/{id}/');
-  const keyOk = () => KEY_RE.test(get(K.key, ''));
+  // ---------- API key storage (see header) ----------
+  const PDA_KEY = '###PDA-APIKEY###'; // Torn PDA replaces this with your PDA key; elsewhere it stays as is
+  const pdaKey = KEY_RE.test(PDA_KEY) ? PDA_KEY : '';
+  const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+  const LS_KEY = 'tsa:' + K.key;
+  const getKey = () => {
+    if (pdaKey) return pdaKey;
+    if (HAS_GM) { try { return GM_getValue(K.key, '') || ''; } catch (e) { return ''; } }
+    return get(K.key, '');
+  };
+  const setKey = (v) => {
+    if (pdaKey) return; // PDA's key is used, nothing to store
+    if (HAS_GM) { try { GM_setValue(K.key, v); return; } catch (e) { /* fall through */ } }
+    set(K.key, v);
+  };
+  // Move a key saved by older versions out of the page's localStorage.
+  try {
+    const old = localStorage.getItem(LS_KEY);
+    if (old != null && (pdaKey || HAS_GM)) {
+      if (!pdaKey && !getKey()) setKey(JSON.parse(old));
+      localStorage.removeItem(LS_KEY);
+    }
+  } catch (e) { /* ignore */ }
+  const keyOk = () => KEY_RE.test(getKey());
 
   // Shared (all tabs) per-minute call counter, aligned with Torn's fixed windows.
   async function takeSlot() {
@@ -138,7 +165,7 @@
 
   // GET an API path. `valid(json)` must return true for the data to be accepted.
   async function api(path, valid) {
-    const key = get(K.key, '');
+    const key = getKey();
     if (!KEY_RE.test(key)) throw new ApiError(1, 'No valid API key (16 letters/numbers) set', path);
     const st = apiState();
     if (st.halted) throw new ApiError(st.halted.code, st.halted.msg + ' (requests stopped, press Retry)', path);
@@ -615,6 +642,7 @@
     #tsa-panel .kpi b{display:block;font-size:15px;color:#fff}
     .tsa-g{color:#5fd36b !important}.tsa-r{color:#ff6b6b !important}.tsa-y{color:#e6c04c}.tsa-m{color:#888}.tsa-bl{color:#6fb1ff !important}
     .tsa-own td{background:#1f2d3a}
+    #tsa-panel .tsa-name{color:#fff !important}
     .tsa-star{cursor:pointer;color:#666}.tsa-star.on{color:#f5c542}
     #tsa-root{margin:10px 0;position:relative;z-index:5;clear:both}
     #tsa-root #tsa-btn{position:static;display:block;width:100%;border-radius:6px;text-align:left;padding:10px 12px;font-size:13px;box-shadow:none}
@@ -734,13 +762,13 @@
       (to price stock benefits). It contacts no other website, never sends requests to Torn pages and never
       buys or sells for you.
       <table style="margin-top:6px">
-        <tr><th class="l">Data Storage</th><td class="wrap">Only locally: your key, settings and price history are saved in plain text in torn.com's page localStorage on this device. Other scripts running on torn.com can read it.</td></tr>
+        <tr><th class="l">Data Storage</th><td class="wrap">Only locally: settings and stock price history are saved in plain text in torn.com's page localStorage on this device, where other scripts on torn.com can read them. Your API key is not kept there (see below).</td></tr>
         <tr><th class="l">Data Sharing</th><td class="wrap">Nobody</td></tr>
         <tr><th class="l">Purpose of Use</th><td class="wrap">Personal gain: buy / sell suggestions and benefit-block planning for your own stock trading</td></tr>
-        <tr><th class="l">Key Storage &amp; Sharing</th><td class="wrap">Stored / Used only for automation (API polling). Kept in plain text in torn.com's localStorage on this device; never sent anywhere except api.torn.com</td></tr>
+        <tr><th class="l">Key Storage &amp; Sharing</th><td class="wrap">${pdaKey ? 'Not stored / Not shared: in Torn PDA the script uses the key you saved in PDA and stores no copy.' : HAS_GM ? 'Stored / Used only for automation (API polling): kept in your userscript manager\'s private storage on this device, which web pages and other scripts cannot read.' : 'Stored / Used only for automation (API polling): your userscript app has no private storage, so the key is kept in plain text in torn.com\'s localStorage on this device, where other scripts on torn.com can read it.'} The key is only ever sent to api.torn.com and is never logged or shared.</td></tr>
         <tr><th class="l">Key Access Level</th><td class="wrap">Limited (user: stocks, money · torn: stocks, bank, items · market: pointsmarket)</td></tr>
       </table>
-      <p class="tsa-key-row"><input id="tsa-key" type="password" placeholder="API key (Limited)" size="22" value="${pdaKey}">${pdaKey ? ' <span class="tsa-m">(filled from Torn PDA)</span>' : ''} <button class="b" id="tsa-accept">Accept &amp; save key</button></p>
+      <p class="tsa-key-row">${pdaKey ? '<span class="tsa-m">Uses the API key saved in Torn PDA.</span> <button class="b" id="tsa-accept">Accept</button>' : '<input id="tsa-key" type="password" placeholder="API key (Limited)" size="22" autocomplete="off" autocapitalize="off" spellcheck="false"> <button class="b" id="tsa-accept">Accept &amp; save key</button>'}</p>
     </div>`;
 
   function statusBox() {
@@ -784,9 +812,11 @@
     if (!get(K.tos, false) || !keyOk()) {
       panel.innerHTML = TOS_HTML;
       panel.querySelector('#tsa-accept').onclick = () => {
-        const v = panel.querySelector('#tsa-key').value.trim();
-        if (!/^[A-Za-z0-9]{16}$/.test(v)) { toast('That does not look like a 16-character API key.'); return; }
-        set(K.key, v); set(K.tos, true); clearApiState(); poll(true);
+        const inp = panel.querySelector('#tsa-key');
+        const v = pdaKey || (inp ? inp.value.trim() : '');
+        if (!KEY_RE.test(v)) { toast('That does not look like a 16-character API key.'); return; }
+        if (inp) inp.value = '';
+        setKey(v); set(K.tos, true); clearApiState(); poll(true);
       };
       return;
     }
@@ -839,7 +869,7 @@
       const note = r.hint || r.a.reasons.join(', ');
       html += `<tr class="${r.pos ? 'tsa-own' : ''}" data-open="${r.s.id}" style="cursor:pointer" title="${esc(r.s.name)}">
         <td class="l"><span class="tsa-star ${watch.includes(r.s.id) ? 'on' : ''}" data-star="${r.s.id}">★</span></td>
-        <td class="l"><b>${esc(r.s.acronym)}</b></td><td>${fmt(r.s.price)}</td>
+        <td class="l"><b class="tsa-name">${esc(r.s.acronym)}</b></td><td>${fmt(r.s.price)}</td>
         <td class="hide-sm">${spark(r.a.spark)}</td>
         <td class="${cls(r.a.ch1h)} hide-sm">${fmt(r.a.ch1h)}</td><td class="${cls(r.a.ch24)}">${fmt(r.a.ch24)}</td><td class="${cls(r.a.ch7d)} hide-sm">${fmt(r.a.ch7d)}</td>
         <td class="hide-sm">${fmt(r.a.rsi, 0)}</td><td class="hide-sm ${cls(r.a.room)}">${r.a.room != null ? fmt(r.a.room, 1) + '%' : '–'}</td>
@@ -860,7 +890,7 @@
     const nb = r.nb;
     const rg = (id, l) => `<button class="b" data-range="${id}" style="${ui.range === id ? 'border-color:#4a90e2' : ''}">${l}</button>`;
     return `<div class="row" style="padding:6px 8px"><button class="b" id="tsa-back">← Back</button>
-      <b style="font-size:14px">${esc(r.s.acronym)}</b><span>${esc(r.s.name)}</span>
+      <b class="tsa-name" style="font-size:14px">${esc(r.s.acronym)}</b><span class="tsa-name">${esc(r.s.name)}</span>
       <span class="${sigCls(r.a.signal)}"><b>${r.a.signal}</b> (${r.a.score ?? '–'})</span>
       <span class="tsa-m">${esc(r.a.reasons.join(', '))}</span><span style="flex:1"></span>${rg('hour6', '6H')}${rg('day', '24H')}${rg('week', '1W')}</div>
       <div class="card">${bigChart(r.series, r.s.price, ui.range, r.pos && r.pos.avg)}</div>
@@ -904,7 +934,7 @@
     html += `<table><thead><tr><th class="l">Stock</th><th>Shares</th><th>Avg buy</th><th>Price</th><th>Value</th><th>P/L</th><th>Blocks</th><th class="hide-sm">Spare</th><th class="hide-sm">Income/day</th><th>Signal</th><th class="l">Advice</th></tr></thead><tbody>`;
     own.sort((a, b) => b.pos.value - a.pos.value).forEach((r) => {
       const advice = r.hint || (r.pos.blocks && /SELL|Sell/.test(r.a.signal) ? `Weak: you could sell up to ${r.pos.spare.toLocaleString()} spare shares and keep your blocks` : '');
-      html += `<tr data-open="${r.s.id}" style="cursor:pointer"><td class="l"><b>${esc(r.s.acronym)}</b>${r.pos.bonusReady ? ' <span class="tsa-y" title="Benefit ready to collect">●</span>' : ''}</td>
+      html += `<tr data-open="${r.s.id}" style="cursor:pointer"><td class="l"><b class="tsa-name">${esc(r.s.acronym)}</b>${r.pos.bonusReady ? ' <span class="tsa-y" title="Benefit ready to collect">●</span>' : ''}</td>
         <td>${r.pos.shares.toLocaleString()}</td><td>${fmt(r.pos.avg)}</td><td>${fmt(r.s.price)}</td><td>${short(r.pos.value)}</td>
         <td class="${cls(r.pos.pnl)}">${fmt(r.pos.pnl, 1)}% <span class="tsa-m">${short(r.pos.profit)}</span></td>
         <td>${r.pos.blocks ?? '–'}</td><td class="hide-sm">${r.pos.spare != null ? r.pos.spare.toLocaleString() : '–'}</td>
@@ -930,7 +960,7 @@
       const nb = r.nb;
       const vs = nb.roi != null && apr != null ? nb.roi - apr : null;
       const mark = r === best ? 'tsa-g' : r === bestAfford ? 'tsa-bl' : '';
-      html += `<tr><td class="l ${mark}" data-open="${r.s.id}" style="cursor:pointer"><b>${esc(r.s.acronym)}</b></td>
+      html += `<tr><td class="l ${mark}" data-open="${r.s.id}" style="cursor:pointer"><b class="${mark ? '' : 'tsa-name'}">${esc(r.s.acronym)}</b></td>
         <td class="wrap">${esc(r.s.bonus.description)}</td><td>${r.s.bonus.passive ? 'passive' : r.s.bonus.frequency + 'd'}</td><td>${nb.have}</td>
         <td>${nb.need.toLocaleString()}</td><td class="${nb.cost <= wallet ? '' : 'tsa-m'}">${short(nb.cost)}</td>
         <td>${nb.perDay ? short(nb.perDay) : '–'}</td><td class="${mark}"><b>${nb.roi != null ? fmt(nb.roi, 1) + '%' : '–'}</b></td>
@@ -956,7 +986,7 @@
       <p class="tsa-m">${IS_PDA ? 'Torn PDA detected: alerts show as a banner at the top of the page. ' : ''}Alerts fire for strong buy signals and for take-profit / stop-loss on stocks you own, at most once every 2 hours per stock. They are local browser notifications.</p>
       <p><b>Hide stocks</b> you never trade (they stay visible under the Hidden filter):</p>
       <div class="row">${Object.values(get(K.cache, {}).market || {}).sort((a, b) => a.acronym.localeCompare(b.acronym)).map((s) =>
-        `<label style="min-width:70px"><input type="checkbox" data-hide="${s.id}" ${hidden.includes(s.id) ? 'checked' : ''}> ${esc(s.acronym)}</label>`).join('')}</div>
+        `<label style="min-width:70px"><input type="checkbox" data-hide="${s.id}" ${hidden.includes(s.id) ? 'checked' : ''}> <span class="tsa-name">${esc(s.acronym)}</span></label>`).join('')}</div>
       <p class="row"><button class="b" id="tsa-reset">Change API key</button><button class="b" id="tsa-clear">Clear price history</button><button class="b" id="tsa-tos-show">Show ToS</button></p></div>`;
   }
 
@@ -1003,8 +1033,8 @@
       set(K.hidden, el.checked ? h.concat(id) : h.filter((x) => x !== id));
       badge();
     }));
-    on('#tsa-reset', 'onclick', () => { set(K.tos, false); set(K.key, ''); clearApiState(); render(); });
-    on('#tsa-reset2', 'onclick', () => { set(K.tos, false); set(K.key, ''); clearApiState(); render(); });
+    on('#tsa-reset', 'onclick', () => { set(K.tos, false); setKey(''); clearApiState(); render(); });
+    on('#tsa-reset2', 'onclick', () => { set(K.tos, false); setKey(''); clearApiState(); render(); });
     on('#tsa-retry', 'onclick', () => { log('Manual retry requested'); clearApiState(); const c = get(K.cache, {}); c.err = null; set(K.cache, c); poll(true); });
     on('#tsa-clear', 'onclick', () => { set(K.hist, {}); set(K.backfill, {}); toast('History cleared, reloading from the API…'); poll(true); });
     on('#tsa-tos-show', 'onclick', () => { panel.innerHTML = header(get(K.cache, {})) + TOS_HTML.replace(/<p class="tsa-key-row">[\s\S]*?<\/p>/, ''); wire(); });
