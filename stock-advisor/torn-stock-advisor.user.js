@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Torn Stock Advisor
 // @namespace    torn-stock-advisor
-// @version      1.0.0
+// @version      1.0.1
 // @description  Stock buy and sell signals, charts and benefit ROI using the official Torn API only. Advisory, never trades.
 // @match        https://www.torn.com/page.php?sid=stocks*
-// @grant        GM_xmlhttpRequest
+// @grant        none
 // @connect      api.torn.com
 // @license      MIT
 // @downloadURL  https://raw.githubusercontent.com/sameje/torn-scripts/main/stock-advisor/torn-stock-advisor.user.js
@@ -28,31 +28,10 @@
  *
  * TORN PDA / SETUP
  * - Same setup as scripts known to work in Torn PDA: plain fetch() to api.torn.com, the page's
- *   localStorage for settings and history, a <style> tag for CSS, no other GM_* functions.
+ *   localStorage for settings and history, a <style> tag for CSS, no GM_* functions.
  * - Waits for Torn's stock list, then adds its panel at the top of the stock market section.
  * - Alerts show as an in-page banner on PDA instead of a blocking pop-up.
  */
-
-// --- Start-up status box (temporary, to see how far the script gets in Torn PDA) ---
-var tsaStatus = (function () {
-  var box = null, lines = [];
-  function draw() {
-    if (!document.body) { setTimeout(draw, 200); return; }
-    if (!box) {
-      box = document.createElement('div');
-      box.style.cssText = 'position:fixed;top:150px;left:10px;z-index:2147483647;background:#7a1f1f;color:#fff;padding:10px;font:bold 13px Arial;max-width:85vw;white-space:pre-wrap;border-radius:6px';
-      box.onclick = function () { box.remove(); };
-      document.body.appendChild(box);
-    }
-    box.textContent = 'Stock Advisor start-up (tap to close)\n' + lines.join('\n');
-  }
-  return {
-    add: function (t) { lines.push(t); draw(); },
-    ok: function (t) { lines.push(t); draw(); if (box) box.style.background = '#1f6b3a'; setTimeout(function () { if (box) box.remove(); }, 8000); },
-  };
-})();
-tsaStatus.add('• file loaded');
-window.addEventListener('error', function (e) { tsaStatus.add('ERROR: ' + e.message + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
 
 (function () {
   'use strict';
@@ -63,20 +42,18 @@ window.addEventListener('error', function (e) { tsaStatus.add('ERROR: ' + e.mess
   function boot() {
     if (!document.querySelector("ul[class^='stock_']") || !document.getElementById('stockmarketroot')) {
       bootTries++;
-      if (bootTries === 1 || bootTries % 10 === 0) tsaStatus.add(`• waiting for Torn's stock list… (${bootTries}) list:${!!document.querySelector("ul[class^='stock_']")} root:${!!document.getElementById('stockmarketroot')}`);
       setTimeout(boot, 500); return;
     }
     if (window.__tornStockAdvisor || document.getElementById('tsa-btn')) return;
     window.__tornStockAdvisor = true;
-    tsaStatus.add('• stock list found, starting');
-    try { main(); tsaStatus.ok('• running ✔ (panel is at the top of the stock list)'); } catch (e) { tsaStatus.add('ERROR in start-up: ' + (e && e.message)); crashBadge(e); }
+    try { main(); } catch (e) { crashBadge(e); }
   }
   function crashBadge(e) {
     console.error('[Torn Stock Advisor] start-up failed:', e);
     const b = document.createElement('button');
     b.textContent = '📈 Stocks: error (tap)';
     b.style.cssText = 'position:fixed;bottom:170px;right:12px;z-index:2147483000;background:#a33;color:#fff;border:none;border-radius:20px;padding:10px 14px;font:bold 13px Arial';
-    b.onclick = () => alert('Torn Stock Advisor failed to start:\n' + (e && (e.stack || e.message) || e));
+    b.onclick = () => { b.textContent = 'Stock Advisor failed to start: ' + (e && e.message || e); };
     document.body.appendChild(b);
   }
   boot();
@@ -326,7 +303,8 @@ window.addEventListener('error', function (e) { tsaStatus.add('ERROR: ' + e.mess
     ids.forEach((id) => jobs.push([id, 'week'], [id, 'day']));
     backfillState = { done: 0, total: jobs.length };
     render();
-    for (const [id, cat] of jobs) {
+    for (let i = 0; i < jobs.length; i++) {
+      const [id, cat] = jobs[i];
       set(K.backfill, Object.assign(get(K.backfill, {}), { running: Date.now() }));
       try {
         const r = await api(`/torn/${id}/stocks?cat=${cat}`, V.chart);
@@ -335,8 +313,9 @@ window.addEventListener('error', function (e) { tsaStatus.add('ERROR: ' + e.mess
         merge(id, pts);
       } catch (e) {
         if (e.code === 5 && !apiState().halted) {
-          // Rate limited: wait for the next minute window, then carry on where we left off.
+          // Rate limited: wait for the next minute window, then retry this same stock.
           await sleep(Math.max(0, apiState().pauseUntil - Date.now()) + 500);
+          i--;
           continue;
         }
         if (fatal(e) || (e.code && ENDPOINT_ONLY.includes(e.code))) { const c = get(K.cache, {}); c.err = 'History: ' + e.message; set(K.cache, c); break; }
@@ -755,10 +734,10 @@ window.addEventListener('error', function (e) { tsaStatus.add('ERROR: ' + e.mess
       (to price stock benefits). It contacts no other website, never sends requests to Torn pages and never
       buys or sells for you.
       <table style="margin-top:6px">
-        <tr><th class="l">Data Storage</th><td class="wrap">Only locally (your browser's userscript storage)</td></tr>
+        <tr><th class="l">Data Storage</th><td class="wrap">Only locally: your key, settings and price history are saved in plain text in torn.com's page localStorage on this device. Other scripts running on torn.com can read it.</td></tr>
         <tr><th class="l">Data Sharing</th><td class="wrap">Nobody</td></tr>
         <tr><th class="l">Purpose of Use</th><td class="wrap">Personal gain: buy / sell suggestions and benefit-block planning for your own stock trading</td></tr>
-        <tr><th class="l">Key Storage &amp; Sharing</th><td class="wrap">Stored locally / Used only for automation (API polling); never shared</td></tr>
+        <tr><th class="l">Key Storage &amp; Sharing</th><td class="wrap">Stored / Used only for automation (API polling). Kept in plain text in torn.com's localStorage on this device; never sent anywhere except api.torn.com</td></tr>
         <tr><th class="l">Key Access Level</th><td class="wrap">Limited (user: stocks, money · torn: stocks, bank, items · market: pointsmarket)</td></tr>
       </table>
       <p class="tsa-key-row"><input id="tsa-key" type="password" placeholder="API key (Limited)" size="22" value="${pdaKey}">${pdaKey ? ' <span class="tsa-m">(filled from Torn PDA)</span>' : ''} <button class="b" id="tsa-accept">Accept &amp; save key</button></p>
@@ -1048,4 +1027,3 @@ window.addEventListener('error', function (e) { tsaStatus.add('ERROR: ' + e.mess
   setInterval(() => poll(false), POLL_MS);
   }
 })();
-tsaStatus.add('• end of file reached');
